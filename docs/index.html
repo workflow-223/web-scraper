@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Price Watch Scraper</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body>
+
+  <!-- ─── Header ─────────────────────────────────────── -->
+  <header class="app-header">
+    <div class="logo">
+      <div class="logo-icon">&#9200;</div>
+      <div>
+        <h1>Price Watch Scraper</h1>
+        <span>Monitor product prices in real-time</span>
+      </div>
+    </div>
+    <div class="header-badge">
+      &#9881; Static Dashboard &mdash; GitHub Pages
+    </div>
+  </header>
+
+  <!-- ─── Main Layout ────────────────────────────────── -->
+  <div class="container">
+
+    <!-- ─── Left Column ────────────────────────────── -->
+    <div class="main-content" style="display:flex;flex-direction:column;gap:1.25rem;">
+
+      <!-- Monitor Bar -->
+      <div class="card">
+        <div class="monitor-bar">
+          <span id="statusDot" class="status-dot idle"></span>
+          <span id="statusText" class="status-text">Idle</span>
+          <span id="currentPrice" class="current-price"><span style="color:var(--text-muted);font-size:1rem;">&mdash;</span></span>
+          <span id="priceChange" class="price-change same">&mdash;</span>
+          <span id="nextCheck" class="next-check">&mdash;</span>
+        </div>
+      </div>
+
+      <!-- Chart -->
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">Price History</span>
+          <div class="btn-group">
+            <button id="clearBtn" class="btn btn-secondary" style="width:auto;padding:0.3rem 0.75rem;font-size:0.75rem;">Clear</button>
+            <button id="exportBtn" class="btn btn-secondary" style="width:auto;padding:0.3rem 0.75rem;font-size:0.75rem;">Export</button>
+            <button id="importBtn" class="btn btn-secondary" style="width:auto;padding:0.3rem 0.75rem;font-size:0.75rem;">Import</button>
+          </div>
+        </div>
+        <div class="chart-container" style="display:none;">
+          <canvas id="priceChart"></canvas>
+        </div>
+        <div class="chart-empty">
+          <div class="icon">&#128202;</div>
+          <span>No data yet — start monitoring to see price history</span>
+        </div>
+      </div>
+
+      <!-- History Table -->
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">Recent Checks</span>
+          <span style="font-size:0.72rem;color:var(--text-muted);">latest first</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Price</th>
+                <th>Status</th>
+                <th>Raw</th>
+              </tr>
+            </thead>
+            <tbody id="historyBody">
+              <tr><td colspan="4" class="text-center" style="color:var(--text-muted);padding:1rem;">No data yet</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Log -->
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">Activity Log</span>
+        </div>
+        <div id="logBox" class="log-box"></div>
+      </div>
+    </div>
+
+    <!-- ─── Sidebar ─────────────────────────────────── -->
+    <aside class="sidebar">
+
+      <!-- Target Configuration -->
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">Target Configuration</span>
+        </div>
+
+        <div class="form-group">
+          <label for="url">Product URL</label>
+          <input type="url" id="url" value="https://example.com/product" autocomplete="off">
+        </div>
+
+        <div class="input-row">
+          <div class="form-group">
+            <label for="threshold">Price Threshold</label>
+            <input type="number" id="threshold" min="0" step="0.01" placeholder="0 = off">
+          </div>
+          <div class="form-group">
+            <label for="interval">Interval (min)</label>
+            <input type="number" id="interval" min="1" step="1" value="30">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="selector">CSS Selector <span style="color:var(--text-muted);font-weight:400;">(optional)</span></label>
+          <input type="text" id="selector" placeholder=".price, span.a-price-whole">
+          <div class="hint">Leave empty for auto-detection</div>
+        </div>
+
+        <div class="toggle-row">
+          <label for="demoMode">Demo Mode (simulated data)</label>
+          <label class="toggle" tabindex="0">
+            <input type="checkbox" id="demoMode" checked>
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="btn-group mt-1">
+          <button id="startBtn" class="btn btn-primary">&#9654; Start Monitoring</button>
+          <button id="stopBtn" class="btn btn-danger" disabled>&#9632; Stop</button>
+        </div>
+      </div>
+
+      <!-- Info -->
+      <div class="card" style="font-size:0.78rem;color:var(--text-secondary);line-height:1.7;">
+        <strong style="color:var(--text-primary);">How it works</strong><br>
+        <strong>Demo Mode</strong> — generates simulated price data so you can test the full dashboard immediately.<br><br>
+        <strong>Live Mode</strong> — attempts to fetch the product page directly from your browser. Some sites may block browser-based requests; for reliable scraping use the Python CLI included in this repo.
+      </div>
+    </aside>
+  </div>
+
+  <!-- ─── Footer ─────────────────────────────────────── -->
+  <footer class="app-footer">
+    Price Watch Scraper &mdash; <a href="https://github.com/anomalyco/web-scraper" target="_blank" style="color:var(--accent);text-decoration:none;">GitHub</a>
+  </footer>
+
+  <script src="js/app.js"></script>
+</body>
+</html>

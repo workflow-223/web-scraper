@@ -1,0 +1,549 @@
+/* ============================================================
+   Price Watch Scraper — Browser-based Dashboard
+   ============================================================ */
+
+const STORAGE_KEY = 'pricewatch_data';
+const DEFAULTS = {
+  interval: 30,
+  threshold: 0,
+  selector: '',
+  demoMode: true,
+};
+const CURRENCY_SYMBOLS = /[$€£¥]/;
+
+// ─── State ──────────────────────────────────────────────────
+let state = {
+  status: 'idle',              // idle | monitoring | checking | error
+  url: '',
+  threshold: DEFAULTS.threshold,
+  selector: DEFAULTS.selector,
+  interval: DEFAULTS.interval,
+  demoMode: DEFAULTS.demoMode,
+  history: [],
+  lastPrice: null,
+  errorCount: 0,
+  timerId: null,
+  countdownId: null,
+  secondsUntilNext: 0,
+};
+
+const $ = (s, p = document) => p.querySelector(s);
+const $$ = (s, p = document) => [...p.querySelectorAll(s)];
+
+// ─── Init ───────────────────────────────────────────────────
+function init() {
+  loadState();
+  restoreForm();
+  renderStatus();
+  renderHistory();
+  renderChart();
+  bindEvents();
+  const mode = state.demoMode ? 'Demo' : 'Live';
+  log(`Dashboard ready. ${mode} mode — click Start to begin monitoring.`, 'info');
+}
+
+// ─── Persistence ────────────────────────────────────────────
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw);
+      Object.assign(state, saved);
+      state.status = 'idle';
+      state.timerId = null;
+      state.countdownId = null;
+      state.secondsUntilNext = 0;
+    }
+  } catch { /* ignore */ }
+}
+
+function saveState() {
+  try {
+    const { timerId, countdownId, secondsUntilNext, ...toSave } = state;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
+  } catch { /* ignore */ }
+}
+
+// ─── Form binding ───────────────────────────────────────────
+function restoreForm() {
+  $('#url').value = state.url || 'https://example.com/product';
+  $('#threshold').value = state.threshold || '';
+  $('#selector').value = state.selector || '';
+  $('#interval').value = state.interval || DEFAULTS.interval;
+  $('#demoMode').checked = state.demoMode;
+}
+
+function readForm() {
+  state.url = $('#url').value.trim();
+  state.threshold = parseFloat($('#threshold').value) || 0;
+  state.selector = $('#selector').value.trim();
+  state.interval = parseInt($('#interval').value, 10) || DEFAULTS.interval;
+  state.demoMode = $('#demoMode').checked;
+}
+
+// ─── Events ──────────────────────────────────────────────────
+function bindEvents() {
+  $('#startBtn').addEventListener('click', startMonitoring);
+  $('#stopBtn').addEventListener('click', stopMonitoring);
+  $('#clearBtn').addEventListener('click', clearHistory);
+  $('#exportBtn').addEventListener('click', exportData);
+  $('#importBtn').addEventListener('click', importData);
+
+  $('#demoMode').addEventListener('change', function () {
+    state.demoMode = this.checked;
+    log(this.checked ? 'Demo mode ON — prices will be simulated' : 'Demo mode OFF — will attempt live fetch (may fail on some sites)', 'info');
+    saveState();
+  });
+
+  $('#url').addEventListener('input', () => {
+    $('#startBtn').disabled = !$('#url').value.trim();
+  });
+}
+
+// ─── Monitoring control ─────────────────────────────────────
+function startMonitoring() {
+  readForm();
+  if (!state.url) return log('Please enter a product URL.', 'error');
+
+  state.status = 'monitoring';
+  state.errorCount = 0;
+  renderStatus();
+  $('#startBtn').disabled = true;
+  $('#startBtn').textContent = 'Monitoring…';
+  $('#stopBtn').disabled = false;
+  saveState();
+
+  if (state.demoMode) {
+    log('Demo mode — generating simulated price data every check', 'info');
+  } else {
+    log(`Started monitoring ${state.url} every ${state.interval} min`, 'success');
+  }
+
+  doCheck();
+  scheduleNext();
+}
+
+function stopMonitoring() {
+  if (state.timerId) { clearTimeout(state.timerId); state.timerId = null; }
+  if (state.countdownId) { clearInterval(state.countdownId); state.countdownId = null; }
+  state.status = 'idle';
+  state.secondsUntilNext = 0;
+  renderStatus();
+  $('#startBtn').disabled = false;
+  $('#startBtn').textContent = 'Start Monitoring';
+  $('#stopBtn').disabled = true;
+  saveState();
+  log('Monitoring stopped.', 'warn');
+}
+
+function scheduleNext() {
+  if (state.countdownId) clearInterval(state.countdownId);
+  state.secondsUntilNext = state.interval * 60;
+  renderCountdown();
+
+  state.countdownId = setInterval(() => {
+    state.secondsUntilNext--;
+    renderCountdown();
+    if (state.secondsUntilNext <= 0) {
+      clearInterval(state.countdownId);
+      state.countdownId = null;
+    }
+  }, 1000);
+
+  state.timerId = setTimeout(() => {
+    state.timerId = null;
+    if (state.status === 'monitoring') {
+      doCheck();
+      scheduleNext();
+    }
+  }, state.interval * 60 * 1000);
+}
+
+function renderCountdown() {
+  const el = $('#nextCheck');
+  if (state.status === 'monitoring' && state.secondsUntilNext > 0) {
+    const m = Math.floor(state.secondsUntilNext / 60);
+    const s = state.secondsUntilNext % 60;
+    el.textContent = `Next check in ${m}:${String(s).padStart(2, '0')}`;
+  } else if (state.status === 'checking') {
+    el.textContent = 'Checking now…';
+  } else {
+    el.textContent = '—';
+  }
+}
+
+// ─── Core check ─────────────────────────────────────────────
+async function doCheck() {
+  state.status = 'checking';
+  renderStatus();
+
+  try {
+    let price, raw;
+
+    if (state.demoMode) {
+      const result = demoCheck();
+      price = result.price;
+      raw = result.raw;
+    } else {
+      const html = await fetchPage(state.url);
+      const result = extractPrice(html, state.selector);
+      if (result === null) {
+        state.status = 'error';
+        state.errorCount++;
+        log('Could not extract a price from the page. Try a CSS selector or enable Demo Mode.', 'error');
+        renderStatus();
+        return;
+      }
+      price = result.price;
+      raw = result.raw;
+    }
+
+    const below = state.threshold > 0 && price <= state.threshold;
+
+    state.history.push({
+      price,
+      timestamp: Date.now(),
+      belowThreshold: below,
+      raw,
+    });
+    state.lastPrice = price;
+    state.errorCount = 0;
+    state.status = 'monitoring';
+
+    renderPrice();
+    renderHistory();
+    renderChart();
+    saveState();
+
+    log(`Price: ${formatPrice(price)} ${below ? '— BELOW THRESHOLD!' : ''} [${raw}]`, below ? 'error' : 'success');
+
+  } catch (err) {
+    state.status = 'error';
+    state.errorCount++;
+    const msg = err.message.includes('timed out') || err.message.includes('fetch')
+      ? 'Live fetch failed. Enable "Demo Mode" above and click Start to test the dashboard.'
+      : `Error: ${err.message}`;
+    log(msg, 'error');
+    renderStatus();
+  }
+}
+
+// ─── Demo mode ──────────────────────────────────────────────
+let demoBasePrice = 49.99;
+
+function demoCheck() {
+  const jitter = (Math.random() - 0.5) * 4;
+  demoBasePrice = Math.max(5, demoBasePrice + jitter);
+  demoBasePrice = Math.round(demoBasePrice * 100) / 100;
+  return { price: demoBasePrice, raw: `Demo $${demoBasePrice.toFixed(2)}` };
+}
+
+// ─── Page fetching ──────────────────────────────────────────
+const PROXIES = [
+  'https://api.allorigins.win/raw?url=',
+  'https://corsproxy.io/?url=',
+  'https://api.codetabs.com/v1/proxy?quest=',
+];
+
+async function fetchPage(url) {
+  let lastErr;
+  for (let attempt = 0; attempt < PROXIES.length; attempt++) {
+    const proxyUrl = PROXIES[attempt] + encodeURIComponent(url);
+    try {
+      const resp = await fetch(proxyUrl, { signal: AbortSignal.timeout(20000) });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return await resp.text();
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw new Error(lastErr.name === 'AbortError'
+    ? 'Request timed out'
+    : `fetch failed: ${lastErr.message}`);
+}
+
+// ─── Price extraction (JS port of scraper.py) ───────────────
+function extractPrice(html, selector) {
+  if (selector) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const el = doc.querySelector(selector);
+    if (el) {
+      const raw = el.textContent.trim();
+      const price = parsePrice(raw);
+      if (price !== null) return { price, raw };
+    }
+    return null;
+  }
+
+  const text = html.replace(/<script[\s\S]*?<\/script>/gi, ' ')
+                   .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+                   .replace(/<[^>]*>/g, ' ')
+                   .replace(/\s+/g, ' ');
+
+  const kw = /(?:price|our\s*price|sale\s*price|now|total)[:\s]*[$€£¥]?\s*([\d,]+\.\d{2})/i;
+  let m = text.match(kw);
+  if (m) {
+    const val = normalizePrice(m[1]);
+    if (val !== null) return { price: val, raw: m[0].trim() };
+  }
+
+  const bare = /[$€£¥]\s*([\d,]+\.\d{2})/;
+  m = text.match(bare);
+  if (m) {
+    const val = normalizePrice(m[1]);
+    if (val !== null) return { price: val, raw: m[0].trim() };
+  }
+
+  const anyPrice = /([\d,]+\.\d{2})/;
+  m = text.match(anyPrice);
+  if (m) {
+    const val = normalizePrice(m[1]);
+    if (val !== null) return { price: val, raw: m[0].trim() };
+  }
+
+  return null;
+}
+
+function parsePrice(raw) {
+  const m = raw.match(/([\d,]+\.\d{2})/);
+  return m ? normalizePrice(m[1]) : null;
+}
+
+function normalizePrice(value) {
+  return parseFloat(value.replace(/,/g, ''));
+}
+
+// ─── Renderers ──────────────────────────────────────────────
+function renderStatus() {
+  const dot = $('#statusDot');
+  const text = $('#statusText');
+  dot.className = 'status-dot';
+
+  switch (state.status) {
+    case 'idle':
+      dot.classList.add('idle');
+      text.textContent = 'Idle';
+      break;
+    case 'monitoring':
+      dot.classList.add('monitoring');
+      text.textContent = 'Monitoring';
+      break;
+    case 'checking':
+      dot.classList.add('checking');
+      text.textContent = 'Checking…';
+      break;
+    case 'error':
+      dot.classList.add('error');
+      text.textContent = `Error${state.errorCount > 1 ? ` (${state.errorCount})` : ''}`;
+      break;
+  }
+}
+
+function renderPrice() {
+  const el = $('#currentPrice');
+  if (state.lastPrice === null) {
+    el.innerHTML = '<span style="color:var(--text-muted);font-size:1rem;">—</span>';
+    return;
+  }
+  el.innerHTML = `<span class="currency">$</span>${state.lastPrice.toFixed(2)}`;
+
+  const change = $('#priceChange');
+  if (state.history.length >= 2) {
+    const prev = state.history[state.history.length - 2].price;
+    const curr = state.lastPrice;
+    const diff = ((curr - prev) / prev * 100).toFixed(2);
+    if (curr < prev) {
+      change.className = 'price-change down';
+      change.textContent = `↓ ${Math.abs(diff)}%`;
+    } else if (curr > prev) {
+      change.className = 'price-change up';
+      change.textContent = `↑ ${diff}%`;
+    } else {
+      change.className = 'price-change same';
+      change.textContent = '→ 0%';
+    }
+  } else {
+    change.className = 'price-change same';
+    change.textContent = '—';
+  }
+}
+
+function renderHistory() {
+  const tbody = $('#historyBody');
+  if (!state.history.length) {
+    tbody.innerHTML = '<tr><td colspan="4" class="text-center" style="color:var(--text-muted);padding:1rem;">No data yet</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = state.history.slice().reverse().map(h => {
+    const timeStr = new Date(h.timestamp).toLocaleString();
+    const tag = h.belowThreshold ? 'alert' : 'ok';
+    const tagText = h.belowThreshold ? 'ALERT' : 'OK';
+    return `<tr>
+      <td>${timeStr}</td>
+      <td><strong>${formatPrice(h.price)}</strong></td>
+      <td><span class="tag ${tag}">${tagText}</span></td>
+      <td style="font-size:0.7rem;color:var(--text-muted);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${h.raw}">${h.raw}</td>
+    </tr>`;
+  }).join('');
+}
+
+// ─── Chart ───────────────────────────────────────────────────
+let chart = null;
+
+function renderChart() {
+  const canvas = $('#priceChart');
+  if (!canvas) return;
+
+  if (!state.history.length) {
+    document.querySelector('.chart-container').style.display = 'none';
+    document.querySelector('.chart-empty').style.display = 'flex';
+    return;
+  }
+  document.querySelector('.chart-container').style.display = 'block';
+  document.querySelector('.chart-empty').style.display = 'none';
+
+  const labels = state.history.map(h => {
+    return new Date(h.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  });
+  const prices = state.history.map(h => h.price);
+  const threshold = state.threshold > 0 ? state.threshold : null;
+
+  const datasets = [{
+    label: 'Price',
+    data: prices,
+    borderColor: '#4f8cff',
+    backgroundColor: 'rgba(79, 140, 255, 0.08)',
+    fill: true,
+    tension: 0.3,
+    pointRadius: 3,
+    pointBackgroundColor: '#4f8cff',
+    pointBorderColor: '#4f8cff',
+    pointHoverRadius: 5,
+  }];
+
+  if (threshold !== null) {
+    datasets.push({
+      label: 'Threshold',
+      data: Array(labels.length).fill(threshold),
+      borderColor: '#f87171',
+      borderDash: [6, 4],
+      pointRadius: 0,
+      fill: false,
+      borderWidth: 2,
+    });
+  }
+
+  if (chart) chart.destroy();
+
+  chart = new Chart(canvas, {
+    type: 'line',
+    data: { labels, datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { intersect: false, mode: 'index' },
+      plugins: {
+        legend: {
+          display: threshold !== null,
+          labels: { color: '#9aa0b0', font: { size: 11 }, boxWidth: 12, padding: 8 },
+        },
+        tooltip: {
+          backgroundColor: '#1a1d28',
+          titleColor: '#e8eaed',
+          bodyColor: '#e8eaed',
+          borderColor: '#363b4e',
+          borderWidth: 1,
+          padding: 8,
+          callbacks: {
+            label: ctx => `${ctx.dataset.label}: $${ctx.parsed.y.toFixed(2)}`,
+          },
+        },
+      },
+      scales: {
+        x: {
+          ticks: { color: '#6b7280', font: { size: 10 }, maxTicksLimit: 10 },
+          grid: { color: 'rgba(54,59,78,0.3)' },
+        },
+        y: {
+          ticks: {
+            color: '#6b7280',
+            font: { size: 10 },
+            callback: v => '$' + v.toFixed(2),
+          },
+          grid: { color: 'rgba(54,59,78,0.3)' },
+        },
+      },
+    },
+  });
+}
+
+// ─── Log ─────────────────────────────────────────────────────
+function log(message, type = 'info') {
+  const box = $('#logBox');
+  if (!box) return;
+  const time = new Date().toLocaleTimeString();
+  const div = document.createElement('div');
+  div.className = 'log-entry';
+  div.innerHTML = `<span class="time">[${time}]</span> <span class="${type}">${message}</span>`;
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+}
+
+// ─── Helpers ────────────────────────────────────────────────
+function formatPrice(v) {
+  return `$${v.toFixed(2)}`;
+}
+
+function clearHistory() {
+  if (!state.history.length) return;
+  if (!confirm('Clear all price history?')) return;
+  state.history = [];
+  state.lastPrice = null;
+  renderPrice();
+  renderHistory();
+  renderChart();
+  saveState();
+  log('History cleared.', 'warn');
+}
+
+function exportData() {
+  const data = JSON.stringify(state.history, null, 2);
+  const blob = new Blob([data], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `pricewatch-export-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  log('History exported.', 'info');
+}
+
+function importData() {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.json';
+  input.addEventListener('change', () => {
+    const file = input.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const data = JSON.parse(e.target.result);
+        if (!Array.isArray(data)) throw new Error('Invalid format');
+        state.history = data;
+        state.lastPrice = data.length ? data[data.length - 1].price : null;
+        renderPrice();
+        renderHistory();
+        renderChart();
+        saveState();
+        log(`Imported ${data.length} records.`, 'success');
+      } catch (err) {
+        log(`Import failed: ${err.message}`, 'error');
+      }
+    };
+    reader.readAsText(file);
+  });
+  input.click();
+}
+
+document.addEventListener('DOMContentLoaded', init);
