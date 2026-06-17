@@ -25,6 +25,15 @@ let state = {
   timerId: null,
   countdownId: null,
   secondsUntilNext: 0,
+  emailEnabled: false,
+  serverUrl: 'http://localhost:5000',
+  smtpHost: 'smtp.gmail.com',
+  smtpPort: 587,
+  smtpTls: true,
+  smtpUser: '',
+  smtpPassword: '',
+  smtpFrom: '',
+  smtpTo: '',
 };
 
 const $ = (s, p = document) => p.querySelector(s);
@@ -71,6 +80,16 @@ function restoreForm() {
   $('#selector').value = state.selector || '';
   $('#interval').value = state.interval || DEFAULTS.interval;
   $('#demoMode').checked = state.demoMode;
+  $('#emailEnabled').checked = state.emailEnabled;
+  $('#serverUrl').value = state.serverUrl;
+  $('#smtpHost').value = state.smtpHost;
+  $('#smtpPort').value = state.smtpPort;
+  $('#smtpTls').checked = state.smtpTls;
+  $('#smtpUser').value = state.smtpUser;
+  $('#smtpPassword').value = state.smtpPassword;
+  $('#smtpFrom').value = state.smtpFrom;
+  $('#smtpTo').value = state.smtpTo;
+  toggleEmailFields();
 }
 
 function readForm() {
@@ -79,6 +98,20 @@ function readForm() {
   state.selector = $('#selector').value.trim();
   state.interval = parseInt($('#interval').value, 10) || DEFAULTS.interval;
   state.demoMode = $('#demoMode').checked;
+  state.emailEnabled = $('#emailEnabled').checked;
+  state.serverUrl = $('#serverUrl').value.trim();
+  state.smtpHost = $('#smtpHost').value.trim();
+  state.smtpPort = parseInt($('#smtpPort').value, 10) || 587;
+  state.smtpTls = $('#smtpTls').checked;
+  state.smtpUser = $('#smtpUser').value.trim();
+  state.smtpPassword = $('#smtpPassword').value.trim();
+  state.smtpFrom = $('#smtpFrom').value.trim();
+  state.smtpTo = $('#smtpTo').value.trim();
+}
+
+function toggleEmailFields() {
+  const fields = $('#emailConfigFields');
+  if (fields) fields.style.display = state.emailEnabled ? 'block' : 'none';
 }
 
 // ─── Events ──────────────────────────────────────────────────
@@ -97,6 +130,28 @@ function bindEvents() {
 
   $('#url').addEventListener('input', () => {
     $('#startBtn').disabled = !$('#url').value.trim();
+  });
+
+  $('#emailEnabled').addEventListener('change', function () {
+    state.emailEnabled = this.checked;
+    toggleEmailFields();
+    saveState();
+  });
+
+  $('#serverUrl').addEventListener('input', () => saveState());
+  $('#smtpHost').addEventListener('input', () => saveState());
+  $('#smtpPort').addEventListener('input', () => saveState());
+  $('#smtpTls').addEventListener('change', () => saveState());
+  $('#smtpUser').addEventListener('input', () => saveState());
+  $('#smtpPassword').addEventListener('input', () => saveState());
+  $('#smtpFrom').addEventListener('input', () => saveState());
+  $('#smtpTo').addEventListener('input', () => saveState());
+
+  $('#testEmailBtn').addEventListener('click', testEmailConfig);
+
+  $('#emailHeader').addEventListener('click', function () {
+    this.classList.toggle('open');
+    $('#emailBody').classList.toggle('open');
   });
 }
 
@@ -190,7 +245,8 @@ async function doCheck() {
       if (result === null) {
         state.status = 'error';
         state.errorCount++;
-        log('Could not extract a price from the page. Try a CSS selector or enable Demo Mode.', 'error');
+        const snippet = html.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 200);
+        log(`Could not extract a price. Page preview: "${snippet}..."`, 'error');
         renderStatus();
         return;
       }
@@ -216,6 +272,10 @@ async function doCheck() {
     saveState();
 
     log(`Price: ${formatPrice(price)} ${below ? '— BELOW THRESHOLD!' : ''} [${raw}]`, below ? 'error' : 'success');
+
+    if (below && state.emailEnabled) {
+      sendEmailAlert(state.url, price, state.threshold);
+    }
 
   } catch (err) {
     state.status = 'error';
@@ -264,8 +324,9 @@ async function fetchPage(url) {
 
 // ─── Price extraction (JS port of scraper.py) ───────────────
 function extractPrice(html, selector) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+
   if (selector) {
-    const doc = new DOMParser().parseFromString(html, 'text/html');
     const el = doc.querySelector(selector);
     if (el) {
       const raw = el.textContent.trim();
@@ -275,37 +336,103 @@ function extractPrice(html, selector) {
     return null;
   }
 
+  let result;
+
+  result = tryJsonLd(doc);
+  if (result) return result;
+
+  result = tryMeta(doc);
+  if (result) return result;
+
+  result = tryDataAttrs(doc);
+  if (result) return result;
+
   const text = html.replace(/<script[\s\S]*?<\/script>/gi, ' ')
                    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
                    .replace(/<[^>]*>/g, ' ')
                    .replace(/\s+/g, ' ');
 
-  const kw = /(?:price|our\s*price|sale\s*price|now|total)[:\s]*[$€£¥]?\s*([\d,]+\.\d{2})/i;
+  const kw = /(?:price|our\s*price|sale\s*price|now|total)[:\s]*[$€£¥]?\s*([\d,]+\.?\d{0,2})/i;
   let m = text.match(kw);
   if (m) {
     const val = normalizePrice(m[1]);
-    if (val !== null) return { price: val, raw: m[0].trim() };
+    if (val !== null && val > 0) return { price: val, raw: m[0].trim() };
   }
 
-  const bare = /[$€£¥]\s*([\d,]+\.\d{2})/;
+  const bare = /[$€£¥]\s*([\d,]+\.?\d{0,2})/;
   m = text.match(bare);
   if (m) {
     const val = normalizePrice(m[1]);
-    if (val !== null) return { price: val, raw: m[0].trim() };
+    if (val !== null && val > 0) return { price: val, raw: m[0].trim() };
   }
 
-  const anyPrice = /([\d,]+\.\d{2})/;
-  m = text.match(anyPrice);
-  if (m) {
-    const val = normalizePrice(m[1]);
-    if (val !== null) return { price: val, raw: m[0].trim() };
+  const anyPrice = /([\d,]+\.?\d{0,2})/g;
+  const matches = [...text.matchAll(anyPrice)].map(mm => normalizePrice(mm[1])).filter(v => v !== null && v > 0);
+  if (matches.length) {
+    const val = matches[0];
+    return { price: val, raw: `$${val.toFixed(2)}` };
   }
 
   return null;
 }
 
+function tryJsonLd(doc) {
+  const scripts = doc.querySelectorAll('script[type="application/ld+json"]');
+  for (const script of scripts) {
+    try {
+      const data = JSON.parse(script.textContent);
+      const items = Array.isArray(data) ? data : [data];
+      for (const item of items) {
+        const offers = item.offers || (item.mainEntity && item.mainEntity.offers);
+        if (offers) {
+          const price = offers.price || offers.lowPrice;
+          if (price && typeof price === 'number') {
+            const raw = offers.url || item.name || `$${price.toFixed(2)}`;
+            return { price, raw: String(raw) };
+          }
+        }
+        if (item.price) {
+          const p = parseFloat(item.price);
+          if (!isNaN(p)) return { price: p, raw: `$${p.toFixed(2)}` };
+        }
+      }
+    } catch { /* skip invalid JSON */ }
+  }
+  return null;
+}
+
+function tryMeta(doc) {
+  const selectors = [
+    'meta[property="og:price:amount"]',
+    'meta[property="product:price:amount"]',
+    'meta[name="price"]',
+    'meta[itemprop="price"]',
+  ];
+  for (const sel of selectors) {
+    const el = doc.querySelector(sel);
+    if (el) {
+      const content = el.getAttribute('content');
+      if (content) {
+        const val = parseFloat(content.replace(/[^0-9.]/g, ''));
+        if (!isNaN(val) && val > 0) return { price: val, raw: `$${val.toFixed(2)}` };
+      }
+    }
+  }
+  return null;
+}
+
+function tryDataAttrs(doc) {
+  const priceEl = doc.querySelector('[data-price], [data-automation-id*="price"], [data-testid*="price"], [class*="price"], [class*="Price"]');
+  if (priceEl) {
+    const raw = priceEl.getAttribute('data-price') || priceEl.textContent.trim();
+    const price = parsePrice(raw);
+    if (price !== null) return { price, raw };
+  }
+  return null;
+}
+
 function parsePrice(raw) {
-  const m = raw.match(/([\d,]+\.\d{2})/);
+  const m = raw.match(/([\d,]+\.?\d{0,2})/);
   return m ? normalizePrice(m[1]) : null;
 }
 
@@ -488,6 +615,93 @@ function log(message, type = 'info') {
   div.innerHTML = `<span class="time">[${time}]</span> <span class="${type}">${message}</span>`;
   box.appendChild(div);
   box.scrollTop = box.scrollHeight;
+}
+
+// ─── Email Alerts ───────────────────────────────────────────
+async function sendEmailAlert(url, price, threshold) {
+  const payload = {
+    url,
+    price,
+    threshold,
+    smtp: {
+      host: state.smtpHost,
+      port: state.smtpPort,
+      tls: state.smtpTls,
+      user: state.smtpUser,
+      password: state.smtpPassword,
+      from: state.smtpFrom,
+      to: state.smtpTo,
+    },
+  };
+
+  try {
+    const resp = await fetch(`${state.serverUrl.replace(/\/+$/, '')}/api/send-alert`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10000),
+    });
+    const data = await resp.json();
+    if (resp.ok) {
+      log(`Email alert sent: ${data.message}`, 'success');
+    } else {
+      log(`Email alert failed: ${data.error}`, 'error');
+    }
+  } catch (err) {
+    log(`Email alert error: ${err.message}. Is the server running?`, 'error');
+  }
+  setEmailStatus('');
+}
+
+async function testEmailConfig() {
+  const btn = $('#testEmailBtn');
+  btn.disabled = true;
+  btn.textContent = 'Sending…';
+  setEmailStatus('');
+
+  readForm();
+  const payload = {
+    smtp: {
+      host: state.smtpHost,
+      port: state.smtpPort,
+      tls: state.smtpTls,
+      user: state.smtpUser,
+      password: state.smtpPassword,
+      from: state.smtpFrom,
+      to: state.smtpTo,
+    },
+  };
+
+  try {
+    const resp = await fetch(`${state.serverUrl.replace(/\/+$/, '')}/api/test-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10000),
+    });
+    const data = await resp.json();
+    if (resp.ok) {
+      setEmailStatus('Sent!', 'success');
+      log('Test email sent successfully.', 'success');
+    } else {
+      setEmailStatus(data.error, 'error');
+      log(`Test email failed: ${data.error}`, 'error');
+    }
+  } catch (err) {
+    setEmailStatus('Connection failed', 'error');
+    log(`Test email error: ${err.message}. Is the server running?`, 'error');
+  }
+
+  btn.disabled = false;
+  btn.textContent = 'Send Test';
+}
+
+function setEmailStatus(msg, type) {
+  const el = $('#emailStatus');
+  if (!el) return;
+  if (!msg) { el.textContent = ''; return; }
+  el.textContent = msg;
+  el.style.color = type === 'success' ? 'var(--green)' : 'var(--red)';
 }
 
 // ─── Helpers ────────────────────────────────────────────────

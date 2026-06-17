@@ -136,6 +136,76 @@
         </div>
       </div>
 
+      <!-- Email Alerts -->
+      <div class="card">
+        <div class="collapsible-header open" id="emailHeader">
+          <span class="card-title">&#9993; Email Alerts</span>
+          <span class="arrow">&#9657;</span>
+        </div>
+        <div class="collapsible-body open" id="emailBody">
+          <div class="toggle-row" style="margin-bottom:0.5rem;">
+            <label for="emailEnabled" style="font-size:0.78rem;font-weight:500;color:var(--text-secondary);">Send email on price drop</label>
+            <label class="toggle" tabindex="0">
+              <input type="checkbox" id="emailEnabled">
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div id="emailConfigFields">
+            <div class="form-group">
+              <label for="serverUrl">Server URL</label>
+              <input type="url" id="serverUrl" value="http://localhost:5000" placeholder="http://localhost:5000">
+              <div class="hint">Run: <code>python server.py</code> in the project root</div>
+            </div>
+
+            <div class="input-row">
+              <div class="form-group">
+                <label for="smtpHost">SMTP Host</label>
+                <input type="text" id="smtpHost" placeholder="smtp.gmail.com">
+              </div>
+              <div class="form-group">
+                <label for="smtpPort">Port</label>
+                <input type="number" id="smtpPort" min="1" max="65535" value="587">
+              </div>
+            </div>
+
+            <div class="toggle-row">
+              <label for="smtpTls" style="font-size:0.78rem;font-weight:500;color:var(--text-secondary);">Use TLS</label>
+              <label class="toggle" tabindex="0">
+                <input type="checkbox" id="smtpTls" checked>
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="form-group">
+              <label for="smtpUser">Username</label>
+              <input type="text" id="smtpUser" placeholder="you@gmail.com">
+            </div>
+
+            <div class="form-group">
+              <label for="smtpPassword">Password</label>
+              <input type="password" id="smtpPassword" placeholder="App password">
+            </div>
+
+            <div class="input-row">
+              <div class="form-group">
+                <label for="smtpFrom">From address</label>
+                <input type="email" id="smtpFrom" placeholder="you@gmail.com">
+              </div>
+              <div class="form-group">
+                <label for="smtpTo">To address</label>
+                <input type="email" id="smtpTo" placeholder="you@gmail.com">
+              </div>
+            </div>
+
+            <div class="btn-group mt-1">
+              <button id="testEmailBtn" class="btn btn-secondary" style="width:auto;padding:0.4rem 0.75rem;font-size:0.78rem;">Send Test</button>
+              <span id="emailStatus" style="font-size:0.75rem;color:var(--text-muted);align-self:center;"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Info -->
       <div class="card" style="font-size:0.78rem;color:var(--text-secondary);line-height:1.7;">
         <strong style="color:var(--text-primary);">How it works</strong><br>

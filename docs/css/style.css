@@ -498,6 +498,15 @@ input::placeholder { color: var(--text-muted); }
   font-size: 0.75rem;
 }
 
+/* ─── Inline code ─── */
+code {
+  background: var(--bg-primary);
+  color: var(--accent);
+  padding: 0.1em 0.4em;
+  border-radius: 3px;
+  font-size: 0.85em;
+}
+
 /* ─── Utility ─── */
 .mt-1 { margin-top: 0.75rem; }
 .mb-1 { margin-bottom: 0.75rem; }
